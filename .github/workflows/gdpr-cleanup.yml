@@ -12,21 +12,37 @@ jobs:
       - name: Run GDPR Data Cleanup
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          API_URL: ${{ secrets.PUBLIC_API_URL }}
+          API_URL: ${{ secrets.PUBLIC_API_URL || vars.PUBLIC_API_URL || secrets.LEXOCULUS_API_URL || vars.LEXOCULUS_API_URL || secrets.NEXT_PUBLIC_APP_URL || vars.NEXT_PUBLIC_APP_URL }}
         run: |
           if [ -z "$API_URL" ]; then
-            echo "API_URL is not set. Please configure the PUBLIC_API_URL repository secret."
+            echo "::error::API_URL is not set. Please configure the PUBLIC_API_URL, LEXOCULUS_API_URL, or NEXT_PUBLIC_APP_URL secret/variable in repository settings."
             exit 1
           fi
           if [ -z "$CRON_SECRET" ]; then
-            echo "CRON_SECRET is not set. Please configure the CRON_SECRET repository secret."
+            echo "::error::CRON_SECRET is not set. Please configure the CRON_SECRET repository secret."
             exit 1
           fi
 
-          echo "Triggering automated GDPR cleanup..."
-          STATUS=$(curl --write-out '%{http_code}' --silent --output /dev/null \
-            -X GET "$API_URL/api/cron/cleanup" \
-            -H "x-cron-secret: $CRON_SECRET")
-            
-          echo "Cleanup status: $STATUS"
-          if [ "$STATUS" -ne 200 ]; then exit 1; fi
+          # Strip trailing slash if present
+          CLEAN_URL="${API_URL%/}"
+
+          echo "Triggering automated GDPR cleanup against: $CLEAN_URL/api/cron/cleanup"
+          
+          # Fetch with redirect following (-L), capturing body and status code
+          HTTP_RESPONSE=$(curl -sSL -w "\nHTTP_STATUS:%{http_code}" \
+            -X GET "$CLEAN_URL/api/cron/cleanup" \
+            -H "x-cron-secret: $CRON_SECRET" \
+            -H "Authorization: Bearer $CRON_SECRET")
+
+          HTTP_BODY=$(echo "$HTTP_RESPONSE" | sed -e '$d')
+          HTTP_STATUS=$(echo "$HTTP_RESPONSE" | tr -d '\r' | tail -n 1 | sed -e 's/HTTP_STATUS://')
+
+          echo "Response Body: $HTTP_BODY"
+          echo "Cleanup HTTP Status: $HTTP_STATUS"
+
+          if [ "$HTTP_STATUS" -ne 200 ]; then
+            echo "::error::GDPR cleanup failed with HTTP status $HTTP_STATUS"
+            exit 1
+          fi
+
+          echo "GDPR Cleanup successfully completed."

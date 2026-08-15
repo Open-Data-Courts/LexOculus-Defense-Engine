@@ -1,10 +1,25 @@
 import { prisma } from '@/lib/infra/prisma';
 import { NextResponse } from 'next/server';
 
-// Protected by CRON_SECRET header — only callable by GitHub Actions / Vercel Cron
-export async function GET(req: Request) {
-    const secret = req.headers.get('x-cron-secret');
-    if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
+function isAuthorized(req: Request): boolean {
+    const expectedSecret = process.env.CRON_SECRET;
+    if (!expectedSecret) return false;
+
+    const xCronSecret = req.headers.get('x-cron-secret');
+    if (xCronSecret && xCronSecret === expectedSecret) return true;
+
+    const authHeader = req.headers.get('authorization');
+    if (authHeader) {
+        const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+        if (bearerMatch && bearerMatch[1] === expectedSecret) return true;
+        if (authHeader === expectedSecret) return true;
+    }
+
+    return false;
+}
+
+async function handleCleanup(req: Request) {
+    if (!isAuthorized(req)) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -47,4 +62,12 @@ export async function GET(req: Request) {
         console.error('Cleanup cron error:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
     }
+}
+
+export async function GET(req: Request) {
+    return handleCleanup(req);
+}
+
+export async function POST(req: Request) {
+    return handleCleanup(req);
 }
